@@ -6,33 +6,45 @@
 #
 # Required in .env on the staging host (NOT committed):
 #   ARCHON_DOMAIN=archon.staging.example.com
-#   ARCHON_BASICAUTH_USERS=admin:$$apr1$$...      # htpasswd -nbB output
-#                                                 # Every `$` doubled to `$$`
+#   ARCHON_BASICAUTH_USERS='admin:$apr1$...'      # SINGLE-quoted, single $
 # Optional:
 #   PORT=3000                                      # Must match internal listen port
+#   ARCHON_DATA=/opt/archon-data                   # Host path for /.archon
+#   ARCHON_USER_HOME=/opt/archon-user-home         # Host path for /home/appuser
 #
-# Generate the basicauth value:
-#   htpasswd -nbB admin 'YourStrongPassword' | sed 's/\$/\$\$/g'
+# Generate the basicauth value (any one of these):
+#   openssl passwd -apr1 'YourPassword'                                  # APR1
+#   docker run --rm httpd:2-alpine htpasswd -nbB admin 'YourPassword'    # bcrypt
+#   docker run --rm caddy:2-alpine caddy hash-password --plaintext 'P'   # bcrypt
+#
+# Pre-create the host bind-mount directories (UID 1001 = appuser):
+#   sudo mkdir -p /opt/archon-data /opt/archon-user-home
+#   sudo chown -R 1001:1001 /opt/archon-data /opt/archon-user-home
+#
+# Compose version note:
+#   Requires Docker Compose v2 (`docker compose ...`, space, not hyphen).
+#   Compose v1 (`docker-compose ...`) is end-of-life and does NOT understand
+#   the !override volume tag. Install the v2 plugin:
+#     sudo apt-get install -y docker-compose-plugin
 #
 # Usage:
 #   docker compose -f docker-compose.yml -f docker-compose.staging.yml up -d
+#
+# Port 3000 is still bound on the host by the base compose file (Compose
+# cannot remove inherited port mappings cleanly). Restrict it externally:
+#   sudo ufw deny 3000/tcp
+# Traefik reaches the container over the docker network — the host
+# port mapping is not used.
 # =============================================================================
 
 services:
   app:
-    # Don't publish on the host — Traefik reaches the container over the
-    # shared docker network. `!reset` clears the inherited host port mapping
-    # from docker-compose.yml.
-    ports: !reset []
-
     # Pin persistent data to known host paths so backups are trivial
     # (`tar -czf archon-backup.tgz /opt/archon-data /opt/archon-user-home`).
-    # `!override` replaces the inherited volume list from docker-compose.yml.
-    # Pre-create on the host before `up -d`:
-    #   sudo mkdir -p /opt/archon-data /opt/archon-user-home
-    #   sudo chown -R 1001:1001 /opt/archon-data /opt/archon-user-home
-    # (UID 1001 = `appuser` inside the container; see Dockerfile:116.)
-    volumes: !override
+    # Compose merges volumes by target path with override values winning,
+    # so listing the same targets here replaces the named-volume mounts
+    # from docker-compose.yml.
+    volumes:
       - ${ARCHON_DATA:-/opt/archon-data}:/.archon
       - ${ARCHON_USER_HOME:-/opt/archon-user-home}:/home/appuser
 
