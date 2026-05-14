@@ -24,6 +24,18 @@ services:
     # shared docker network. `!reset` clears the inherited host port mapping
     # from docker-compose.yml.
     ports: !reset []
+
+    # Pin persistent data to known host paths so backups are trivial
+    # (`tar -czf archon-backup.tgz /opt/archon-data /opt/archon-user-home`).
+    # `!override` replaces the inherited volume list from docker-compose.yml.
+    # Pre-create on the host before `up -d`:
+    #   sudo mkdir -p /opt/archon-data /opt/archon-user-home
+    #   sudo chown -R 1001:1001 /opt/archon-data /opt/archon-user-home
+    # (UID 1001 = `appuser` inside the container; see Dockerfile:116.)
+    volumes: !override
+      - ${ARCHON_DATA:-/opt/archon-data}:/.archon
+      - ${ARCHON_USER_HOME:-/opt/archon-user-home}:/home/appuser
+
     networks:
       - archon-network
       - traefik-public
