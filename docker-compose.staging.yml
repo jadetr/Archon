@@ -1,0 +1,69 @@
+# =============================================================================
+# Archon — staging deployment (external Traefik reverse proxy)
+# =============================================================================
+# Layered on top of docker-compose.yml. Do NOT enable the bundled `cloud` /
+# `auth` profiles when using this file — Traefik handles TLS and auth.
+#
+# Required in .env on the staging host (NOT committed):
+#   ARCHON_DOMAIN=archon.staging.example.com
+#   ARCHON_BASICAUTH_USERS=admin:$$apr1$$...      # htpasswd -nbB output
+#                                                 # Every `$` doubled to `$$`
+# Optional:
+#   PORT=3000                                      # Must match internal listen port
+#
+# Generate the basicauth value:
+#   htpasswd -nbB admin 'YourStrongPassword' | sed 's/\$/\$\$/g'
+#
+# Usage:
+#   docker compose -f docker-compose.yml -f docker-compose.staging.yml up -d
+# =============================================================================
+
+services:
+  app:
+    # Don't publish on the host — Traefik reaches the container over the
+    # shared docker network. `!reset` clears the inherited host port mapping
+    # from docker-compose.yml.
+    ports: !reset []
+    networks:
+      - archon-network
+      - traefik-public
+    labels:
+      - "traefik.enable=true"
+      - "traefik.docker.network=traefik-public"
+      - "traefik.constraint-label=traefik-public"
+
+      # ----- Main router (auth-protected) -----
+      - "traefik.http.routers.totem-archon-v1-secure.entrypoints=https"
+      - "traefik.http.routers.totem-archon-v1-secure.service=archon_app"
+      - "traefik.http.routers.totem-archon-v1-secure.rule=Host(`${ARCHON_DOMAIN}`)"
+      - "traefik.http.routers.totem-archon-v1-secure.tls=true"
+      - "traefik.http.routers.totem-archon-v1-secure.tls.certresolver=le"
+      - "traefik.http.routers.totem-archon-v1-secure.middlewares=archon-auth@docker,archon-headers@docker"
+
+      # ----- Webhook router (no auth; HMAC signatures verified by Archon) -----
+      - "traefik.http.routers.totem-archon-webhooks-secure.entrypoints=https"
+      - "traefik.http.routers.totem-archon-webhooks-secure.service=archon_app"
+      - "traefik.http.routers.totem-archon-webhooks-secure.rule=Host(`${ARCHON_DOMAIN}`) && PathPrefix(`/webhooks/`)"
+      - "traefik.http.routers.totem-archon-webhooks-secure.tls=true"
+      - "traefik.http.routers.totem-archon-webhooks-secure.tls.certresolver=le"
+      - "traefik.http.routers.totem-archon-webhooks-secure.priority=100"
+
+      # ----- Service (shared by both routers) -----
+      - "traefik.http.services.archon_app.loadbalancer.server.port=${PORT:-3000}"
+
+      # ----- Auth middleware (basic auth; supply users via env) -----
+      - "traefik.http.middlewares.archon-auth.basicauth.users=${ARCHON_BASICAUTH_USERS}"
+      - "traefik.http.middlewares.archon-auth.basicauth.removeheader=true"
+
+      # ----- Security headers -----
+      - "traefik.http.middlewares.archon-headers.headers.stsSeconds=31536000"
+      - "traefik.http.middlewares.archon-headers.headers.stsIncludeSubdomains=true"
+      - "traefik.http.middlewares.archon-headers.headers.contentTypeNosniff=true"
+      - "traefik.http.middlewares.archon-headers.headers.framedeny=true"
+      - "traefik.http.middlewares.archon-headers.headers.browserXssFilter=true"
+      - "traefik.http.middlewares.archon-headers.headers.referrerPolicy=strict-origin-when-cross-origin"
+
+networks:
+  traefik-public:
+    name: traefik-public
+    external: true
