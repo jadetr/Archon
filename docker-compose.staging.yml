@@ -1,8 +1,9 @@
 # =============================================================================
 # Archon — staging deployment (external Traefik reverse proxy)
 # =============================================================================
-# Layered on top of docker-compose.yml. Do NOT enable the bundled `cloud` /
-# `auth` profiles when using this file — Traefik handles TLS and auth.
+# Layered on top of docker-compose.yml. Requires Docker Compose v2
+# (`docker compose ...`, with a space). Do NOT enable the bundled `cloud` /
+# `auth` profiles alongside this file — Traefik handles TLS and auth.
 #
 # Required in .env on the staging host (NOT committed):
 #   ARCHON_DOMAIN=archon.staging.example.com
@@ -21,30 +22,22 @@
 #   sudo mkdir -p /opt/archon-data /opt/archon-user-home
 #   sudo chown -R 1001:1001 /opt/archon-data /opt/archon-user-home
 #
-# Compose version note:
-#   Requires Docker Compose v2 (`docker compose ...`, space, not hyphen).
-#   Compose v1 (`docker-compose ...`) is end-of-life and does NOT understand
-#   the !override volume tag. Install the v2 plugin:
-#     sudo apt-get install -y docker-compose-plugin
-#
 # Usage:
 #   docker compose -f docker-compose.yml -f docker-compose.staging.yml up -d
-#
-# Port 3000 is still bound on the host by the base compose file (Compose
-# cannot remove inherited port mappings cleanly). Restrict it externally:
-#   sudo ufw deny 3000/tcp
-# Traefik reaches the container over the docker network — the host
-# port mapping is not used.
 # =============================================================================
 
 services:
   app:
-    # Pin persistent data to known host paths so backups are trivial
-    # (`tar -czf archon-backup.tgz /opt/archon-data /opt/archon-user-home`).
-    # Compose merges volumes by target path with override values winning,
-    # so listing the same targets here replaces the named-volume mounts
+    # Don't publish on the host — Traefik reaches the container over the
+    # shared docker network. `!reset` clears the inherited host port mapping
     # from docker-compose.yml.
-    volumes:
+    ports: !reset []
+
+    # Pin persistent data to known host paths so backups are trivial:
+    #   tar -czf archon-backup.tgz /opt/archon-data /opt/archon-user-home
+    # `!override` replaces the inherited named-volume mounts from
+    # docker-compose.yml.
+    volumes: !override
       - ${ARCHON_DATA:-/opt/archon-data}:/.archon
       - ${ARCHON_USER_HOME:-/opt/archon-user-home}:/home/appuser
 
